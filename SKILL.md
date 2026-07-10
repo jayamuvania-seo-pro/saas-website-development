@@ -151,6 +151,22 @@ theme/
   with slug `about`. If the slug is wrong, the template silently falls back to `page.php`
 - **`home.php` only triggers when a Posts Page is set** in Settings → Reading → "A static page"
 - **Deploy API may not create subdirectories** — keep all theme files at the theme root, no subfolders
+- **Never use raw curl with inline PHP content to deploy files** — quote escaping always breaks
+  PHP syntax and causes fatal errors that lock the admin out. Always write PHP to a local temp
+  file first, then deploy using `python3 -c 'import json; print(json.dumps(open("file").read()))'`
+  to safely encode the content
+- **nav CSS selector must be `body>nav`** — using bare `nav` matches every `<nav>` element
+  including footer navs, giving them the sticky header style
+- **SVG featured images need direct `<img>` tag** — `the_post_thumbnail()` cannot render SVGs.
+  Check `get_post_mime_type()` and use `wp_get_attachment_url()` directly for SVG files
+- **btn-primary text must be `color:#fff`** — `color:#080B0A` (near-black) is invisible on the
+  darker green used in light mode (`#16A34A`). Always use white text on green buttons
+- **Settings → Reading 503 errors on Hostinger** — if wp-admin throws a 503 when saving reading
+  settings, bypass it with a PHP script using `update_option('show_on_front', 'page')`,
+  `update_option('page_on_front', $id)`, `update_option('page_for_posts', $id)`, then
+  `flush_rewrite_rules()`
+- **Trailing slash** — WordPress defaults to `/%postname%/`. Set to `/%postname%` via
+  `update_option('permalink_structure', '/%postname%')` then `flush_rewrite_rules()`
 
 ### Navigation pattern
 
@@ -195,12 +211,29 @@ competitors by being more specific, more useful, and more honest.
 
 ### Blog post (`single.php`) SaaS layout:
 - Header: category + read time + title + excerpt + author meta + share icons
-- Featured image zone: 16:7 ratio, placeholder if no image set
+- Featured image zone: 16:7 ratio, placeholder if no image set. Check MIME type — SVGs need
+  `<img src="<?php echo wp_get_attachment_url($id); ?>">` not `the_post_thumbnail()`
 - Two-column layout: article content (left) + sticky sidebar (right)
 - Sidebar: share buttons (X, LinkedIn, Facebook, copy link), auto-generated TOC, CTA card
+- Share buttons need `background:var(--bg)` not `transparent` — transparent is invisible in light mode
 - Auto-inject CTA box after 3rd paragraph in content
-- Tags, author card, related posts at bottom
+- Tags, author card with fixed avatar size (`width:64px;height:64px` on the `img`), related posts at bottom
 - Final CTA section
+
+### Blog categories and posts (via PHP script):
+Create categories with `wp_insert_term()` and posts with `wp_insert_post()`. Assign authors
+with `wp_update_post(['ID' => $id, 'post_author' => $author_id])`. Always write scripts to a
+local temp file and deploy with JSON encoding — never inline PHP in curl commands.
+
+### SVG cover images for blog posts:
+Generate themed SVG files in the uploads directory and attach with `wp_insert_attachment()` +
+`set_post_thumbnail()`. WordPress needs SVG mime type enabled in functions.php:
+```php
+add_filter('upload_mimes', function($mimes) {
+    $mimes['svg'] = 'image/svg+xml';
+    return $mimes;
+});
+```
 
 ### Writing rules:
 - No em dashes (`—`) — rewrite sentences with proper grammar instead
@@ -259,17 +292,36 @@ Then: wp-admin → Appearance → Themes → Add New → Upload Theme → select
 
 ## Phase 8: WordPress Setup Checklist
 
-After theme activation, the user must complete these steps:
+After theme activation, run these steps via PHP scripts (not wp-admin — Hostinger and some
+shared hosts throw 503 errors on Settings pages under load):
 
 - [ ] **Create all pages** in wp-admin → Pages → Add New with the correct slugs
-- [ ] **Set homepage**: Settings → Reading → "A static page" → set Homepage + Posts page
-- [ ] **Set permalink structure**: Settings → Permalinks → Custom Structure → `/blog/%postname%`
-- [ ] **Set page slugs correctly**: each page slug must match its template filename exactly
-- [ ] **Submit sitemap**: All in One SEO → Sitemaps → enable → submit to Google Search Console
-- [ ] **Add GSC verification**: Settings → All in One SEO → Webmaster Tools → paste meta tag
-- [ ] **Set author bio**: Users → [author] → Biographical Info → save
-- [ ] **Set featured image** on each blog post for the thumbnail zone in single.php
-- [ ] **Trailing slash**: Settings → Permalinks → Custom Structure without trailing slash
+- [ ] **Set homepage and posts page** via script:
+  ```php
+  update_option('show_on_front', 'page');
+  update_option('page_on_front', $home_page_id);
+  update_option('page_for_posts', $blog_page_id);
+  flush_rewrite_rules();
+  ```
+- [ ] **Remove trailing slash** via script:
+  ```php
+  update_option('permalink_structure', '/%postname%');
+  flush_rewrite_rules();
+  ```
+- [ ] **Set page slugs correctly** — each slug must match its template filename exactly
+- [ ] **Enable SVG uploads** in functions.php (see above)
+- [ ] **Create blog categories** via `wp_insert_term()`
+- [ ] **Set author bios** — Users → edit user → Biographical Info
+- [ ] **Set featured images** on each blog post
+- [ ] **Submit sitemap** — All in One SEO → Sitemaps → submit to Google Search Console
+- [ ] **Update robots.txt** to block all setup scripts:
+  ```
+  Disallow: /fix-*.php
+  Disallow: /setup-*.php
+  Disallow: /update-*.php
+  Disallow: /cleanup-*.php
+  ```
+- [ ] **Neutralise all setup scripts immediately** after running them — overwrite with `<?php // removed`
 
 ---
 
